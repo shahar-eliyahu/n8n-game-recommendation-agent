@@ -1,0 +1,17 @@
+# Secrets and credentials
+.env
+*.env
+.env.*
+credentials*.json
+*.pem
+*.key
+
+# n8n local data
+.n8n/
+
+# Node
+node_modules/
+
+# OS
+.DS_Store
+Thumbs.db

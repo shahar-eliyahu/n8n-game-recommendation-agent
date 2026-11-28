@@ -1,0 +1,189 @@
+{
+  "name": "Save User Game",
+  "nodes": [
+    {
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            { "name": "user_id" },
+            { "name": "igdb_game_id" },
+            { "name": "status" },
+            { "name": "rating" },
+            { "name": "review" }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.3,
+      "position": [-608, 32],
+      "name": "When Executed by Another Workflow"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "\nSELECT\n    $1::bigint AS igdb_game_id,\n    CASE\n        WHEN g.igdb_id IS NULL THEN 'missing'\n        WHEN g.last_synced_at IS NULL\n          OR g.last_synced_at < NOW() - INTERVAL '30 days'\n        THEN 'stale'\n        ELSE 'fresh'\n    END AS cache_status\nFROM (SELECT 1) AS dummy\nLEFT JOIN games AS g\n    ON g.igdb_id = $1::bigint;\n",
+        "options": {
+          "queryReplacement": "={{ [$json.igdb_game_id] }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.8,
+      "position": [-448, 32],
+      "name": "Check Game Cache"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "4ed68165-7867-474b-842b-032fadabfca0",
+              "leftValue": "={{ $json.cache_status }}",
+              "rightValue": "fresh",
+              "operator": {
+                "type": "string",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [-272, 32],
+      "name": "Is Game Cached?"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.igdb.com/v4/games",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "oAuth2Api",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Client-ID",
+              "value": "YOUR_IGDB_CLIENT_ID"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "text/plain",
+        "body": "={{ 'fields id, name; where id = ' + $json.igdb_game_id + '; limit 1;' }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [-160, 224],
+      "name": "Verify Game in IGDB"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "\nINSERT INTO games (igdb_id, name, last_synced_at)\nVALUES ($1::bigint, $2::text, NOW())\nON CONFLICT (igdb_id)\nDO UPDATE SET\n    name = EXCLUDED.name,\n    last_synced_at = NOW()\nRETURNING igdb_id, name, last_synced_at;\n",
+        "options": {
+          "queryReplacement": "={{ [$json.id, $json.name] }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.8,
+      "position": [96, 224],
+      "name": "Save Game to Cache"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "\nINSERT INTO user_games (\n    user_id,\n    igdb_game_id,\n    status,\n    rating,\n    review\n)\nVALUES (\n    $1::uuid,\n    $2::bigint,\n    COALESCE(NULLIF($3::text, ''), 'unknown'),\n    NULLIF(NULLIF($4::text, 'UNRATED'), '')::numeric,\n    NULLIF(NULLIF($5::text, 'NO_REVIEW'), '')\n)\nON CONFLICT (user_id, igdb_game_id)\nDO UPDATE SET\n    status = CASE\n        WHEN $3::text IS NULL\n          OR $3::text IN ('', 'unknown')\n        THEN user_games.status\n        ELSE EXCLUDED.status\n    END,\n    rating = COALESCE(EXCLUDED.rating, user_games.rating),\n    review = CASE\n    WHEN EXCLUDED.review IS NULL THEN user_games.review\n    WHEN user_games.review IS NULL OR user_games.review = ''\n        THEN EXCLUDED.review\n    WHEN user_games.review = EXCLUDED.review\n        THEN user_games.review\n    ELSE user_games.review || E'\\n' || EXCLUDED.review\nEND\nRETURNING *;\n",
+        "options": {
+          "queryReplacement": "={{ [\n  $('When Executed by Another Workflow').first().json.user_id,\n  $('When Executed by Another Workflow').first().json.igdb_game_id,\n  $('When Executed by Another Workflow').first().json.status ?? null,\n  $('When Executed by Another Workflow').first().json.rating ?? null,\n  $('When Executed by Another Workflow').first().json.review ?? null\n] }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.8,
+      "position": [208, 16],
+      "name": "Save User Game to DB"
+    }
+  ],
+  "connections": {
+    "When Executed by Another Workflow": {
+      "main": [
+        [
+          {
+            "node": "Check Game Cache",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Game Cache": {
+      "main": [
+        [
+          {
+            "node": "Is Game Cached?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Game Cached?": {
+      "main": [
+        [
+          {
+            "node": "Save User Game to DB",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Verify Game in IGDB",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify Game in IGDB": {
+      "main": [
+        [
+          {
+            "node": "Save Game to Cache",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Game to Cache": {
+      "main": [
+        [
+          {
+            "node": "Save User Game to DB",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true
+  },
+  "meta": {
+    "templateCredsSetupCompleted": true
+  }
+}

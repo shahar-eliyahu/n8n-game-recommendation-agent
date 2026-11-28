@@ -1,0 +1,228 @@
+{
+  "name": "Get User Profile",
+  "nodes": [
+    {
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            { "name": "user_id" }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.3,
+      "position": [0, 0],
+      "name": "When Executed by Another Workflow"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT\n    ug.igdb_game_id,\n    ug.status,\n    ug.rating,\n    ug.review,\n    g.name AS game_name,\n    CASE\n        WHEN g.igdb_id IS NULL THEN 'missing'\n        WHEN g.last_synced_at <\n             NOW() - INTERVAL '30 days' THEN 'stale'\n        ELSE 'fresh'\n    END AS cache_status\nFROM user_games AS ug\nLEFT JOIN games AS g\n    ON ug.igdb_game_id = g.igdb_id\nWHERE ug.user_id = $1::uuid;",
+        "options": {
+          "queryReplacement": "={{ $json.user_id }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.8,
+      "position": [224, 0],
+      "name": "Get User Games"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "2da59f5e-7e00-4dfc-9264-aaec4fc2c531",
+              "leftValue": "={{ $json.cache_status }}",
+              "rightValue": "fresh",
+              "operator": {
+                "type": "string",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [448, 0],
+      "name": "Is Cache Fresh ?"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "c809083e-fc36-4d01-9709-67c66ee3bf66",
+              "name": "igdb_game_id",
+              "value": "={{ $json.igdb_game_id }}",
+              "type": "string"
+            },
+            {
+              "id": "37d7feea-6d70-489b-adb4-bddfdbba96ac",
+              "name": "game_name",
+              "value": "={{ $json.game_name }}",
+              "type": "string"
+            },
+            {
+              "id": "020925bc-4820-4e2c-9ea9-b6a730aeb0f9",
+              "name": "status",
+              "value": "={{ $json.status }}",
+              "type": "string"
+            },
+            {
+              "id": "7a09e493-9eb8-4333-8cdd-faf1693767fc",
+              "name": "rating",
+              "value": "={{ $json.rating }}",
+              "type": "number"
+            },
+            {
+              "id": "218e3a25-c10f-44b9-a7b9-2815f7eab4bb",
+              "name": "review",
+              "value": "={{ $json.review }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [672, -32],
+      "name": "Edit Fields"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.igdb.com/v4/games",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "oAuth2Api",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Client-ID",
+              "value": "YOUR_IGDB_CLIENT_ID"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "text/plain",
+        "body": "={{ 'fields id, name; where id = ' + $json.igdb_game_id + '; limit 1;' }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [560, 224],
+      "name": "Fetch Game from IGDB"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO games (igdb_id, name, last_synced_at)\nVALUES ($1::bigint, $2::text, NOW())\nON CONFLICT (igdb_id)\nDO UPDATE SET\n    name = EXCLUDED.name,\n    last_synced_at = NOW()\nRETURNING igdb_id, name, last_synced_at;",
+        "options": {
+          "queryReplacement": "={{ [$json.id, $json.name] }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.8,
+      "position": [784, 224],
+      "name": "Save Game to Cache"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT\n    ug.igdb_game_id,\n    g.name AS game_name,\n    ug.status,\n    ug.rating,\n    ug.review\nFROM user_games AS ug\nJOIN games AS g\n    ON ug.igdb_game_id = g.igdb_id\nWHERE ug.igdb_game_id = $1::bigint\n  AND ug.user_id = $2::uuid;",
+        "options": {
+          "queryReplacement": "={{ [$json.igdb_id, $('When Executed by Another Workflow').first().json.user_id] }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.8,
+      "position": [1008, 224],
+      "name": "Get Updated Game Profile"
+    }
+  ],
+  "connections": {
+    "When Executed by Another Workflow": {
+      "main": [
+        [
+          {
+            "node": "Get User Games",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get User Games": {
+      "main": [
+        [
+          {
+            "node": "Is Cache Fresh ?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Cache Fresh ?": {
+      "main": [
+        [
+          {
+            "node": "Edit Fields",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Fetch Game from IGDB",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Game from IGDB": {
+      "main": [
+        [
+          {
+            "node": "Save Game to Cache",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Game to Cache": {
+      "main": [
+        [
+          {
+            "node": "Get Updated Game Profile",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true
+  },
+  "meta": {
+    "templateCredsSetupCompleted": true
+  }
+}
