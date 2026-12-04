@@ -1,207 +1,154 @@
 # n8n AI Game Recommendation Agent
 
-A conversational AI agent built with n8n that helps users discover PC games and manage a personal game library. The agent communicates entirely in **Hebrew**, understands natural language, and remembers your gaming history across conversations.
+A conversational AI agent built with n8n that recommends PC games and maintains a personal game library. It converses in **Hebrew**, looks up games in the IGDB API, stores the user's library and conversation history in PostgreSQL, and logs failures centrally.
 
----
+## Features
+
+- **Conversational recommendations** — a Gemini-powered agent searches IGDB and suggests up to three PC games with short explanations.
+- **Personal game library** — status, rating, and review per game, saved with an UPSERT that never overwrites existing data with empty values.
+- **Persistent chat memory** — conversation history stored in PostgreSQL per user and chat session.
+- **Server-side user resolution** — the user ID is injected into every tool call by the workflow, never chosen by the model.
+- **IGDB cache** — game names cached for 30 days; stale entries refreshed in batches of up to 500 IDs with rate-limited requests and a single bulk write.
+- **Centralized error handling** — failures are logged to `error_logs`, and the user receives a Hebrew fallback message when the agent fails.
 
 ## Architecture
 
 ```mermaid
-flowchart TD
-    User(["User (Chat)"])
-    Agent["Game Agent\n(AI Agent node + Gemini)"]
-    IGDB["IGDB API\n(game database)"]
-    SaveWF["Save User Game\n(sub-workflow)"]
-    GetWF["Get User Profile\n(sub-workflow)"]
-    DB[("PostgreSQL\ngames + user_games")]
-
-    User -->|chat message| Agent
-    Agent -->|search / find| IGDB
-    Agent -->|save / update| SaveWF
-    Agent -->|read library| GetWF
-    SaveWF -->|verify game| IGDB
-    SaveWF -->|upsert| DB
-    GetWF -->|query| DB
-    GetWF -->|refresh stale cache| IGDB
-    GetWF -->|return profile| Agent
-    Agent -->|Hebrew response| User
+flowchart LR
+    User(["User"]) --> Agent["Game Agent<br/>(Gemini + tools)"]
+    Agent <--> Memory[("Chat memory")]
+    Agent --> IGDB["IGDB API"]
+    Agent --> Get["Get User Profile"]
+    Agent --> Save["Save User Game"]
+    Get --> DB[("PostgreSQL")]
+    Save --> DB
+    Get --> IGDB
+    Save --> IGDB
+    Agent -. failure .-> Err["Error Handler"]
+    Get -. failure .-> Err
+    Save -. failure .-> Err
+    Err --> DB
 ```
 
----
-
-## Workflows
-
-### 1. Game Agent (`workflows/game-agent.json`)
-
-The main entry point. Triggered by an incoming chat message.
-
-| Component | Detail |
-|---|---|
-| Trigger | Chat (webhook) |
-| LLM | Google Gemini Flash Lite |
-| Memory | Buffer Window (in-session) |
-| Max iterations | 10 |
-
-The agent reads the conversation, decides which tools to call, and replies in Hebrew.
-
-#### Tools
-
-| Tool | Type | Purpose |
+| Workflow | File | Role |
 |---|---|---|
-| **Search IGDB Games** | HTTP Request | Genre/theme-based game discovery for recommendations. Accepts full IGDB APIcalypse queries; returns up to 10 candidates. |
-| **Find Game in IGDB** | HTTP Request | Identify a specific game by title before saving it to the library. Returns up to 10 candidates; the agent picks the correct match. |
-| **Get User Profile** | Workflow call | Read the user's saved game library (status, rating, review) from PostgreSQL. |
-| **Call 'Save User Game'** | Workflow call | Create or update a game record in the user's library. Accepts `status`, `rating`, and `review`; uses smart UPSERT to preserve existing data. |
+| Game Agent | [`workflows/game-agent.json`](workflows/game-agent.json) | Chat entry point: user resolution, AI agent, memory, tools, inline error fallback |
+| Get User Profile | [`workflows/get-user-profile.json`](workflows/get-user-profile.json) | Reads the library and refreshes stale cache entries in batches |
+| Save User Game | [`workflows/save-user-game.json`](workflows/save-user-game.json) | Verifies the game and upserts the library entry |
+| Game Agent Error Handler | [`workflows/game-agent-error-handler.json`](workflows/game-agent-error-handler.json) | Logs failed executions to `error_logs` |
 
----
+Detailed flows, data model, and known limitations: **[docs/architecture.md](docs/architecture.md)**.
 
-### 2. Save User Game (`workflows/save-user-game.json`)
-
-Sub-workflow called by the agent whenever the user updates their library.
-
-**Flow:**
-1. Receive `user_id`, `igdb_game_id`, `status`, `rating`, `review`
-2. Check the local `games` cache (fresh = synced within 30 days)
-3. If stale or missing → verify the game against the IGDB API and update the cache
-4. UPSERT into `user_games`:
-   - Status: preserved if new value is `unknown` or empty
-   - Rating: never overwritten with null
-   - Review: appended to existing text rather than replaced
-
----
-
-### 3. Get User Profile (`workflows/get-user-profile.json`)
-
-Sub-workflow called by the agent to load a user's game history.
-
-**Flow:**
-1. Receive `user_id`
-2. JOIN `user_games` with `games` cache for all records belonging to the user
-3. For any game whose cache entry is stale or missing → fetch from IGDB and refresh the cache
-4. Return the enriched list (game name, status, rating, review)
-
----
-
-## Database Schema
-
-See [`database/schema.sql`](database/schema.sql) for the full `CREATE TABLE` statements.
-
-### `games` — IGDB cache
-
-| Column | Type | Description |
-|---|---|---|
-| `igdb_id` | BIGINT PK | IGDB game identifier |
-| `name` | TEXT | Game title |
-| `last_synced_at` | TIMESTAMPTZ | When the record was last fetched from IGDB |
-
-### `user_games` — Personal library
-
-| Column | Type | Description |
-|---|---|---|
-| `user_id` | UUID | Identifies the user |
-| `igdb_game_id` | BIGINT FK | References `games.igdb_id` |
-| `status` | TEXT | One of: `unknown`, `want_to_play`, `playing`, `completed`, `dropped` |
-| `rating` | NUMERIC(3,1) | User rating 1–10, nullable |
-| `review` | TEXT | User's personal notes, nullable |
-
----
-
-## Tech Stack
+## Tech stack
 
 | Component | Technology |
 |---|---|
-| Automation platform | [n8n](https://n8n.io) |
-| LLM | Google Gemini (via n8n Gemini node) |
-| Game data | [IGDB API](https://api-docs.igdb.com/) (Twitch OAuth2) |
-| Database | PostgreSQL |
-| Language | Hebrew (agent system prompt) |
+| Automation | [n8n](https://n8n.io) (AI Agent, Postgres Chat Memory, sub-workflows) |
+| LLM | Google Gemini Flash Lite |
+| Game data | [IGDB API](https://api-docs.igdb.com/) via Twitch OAuth2 |
+| Database | PostgreSQL 13+ |
 
----
+## Database
+
+[`database/schema.sql`](database/schema.sql) creates five tables:
+
+| Table | Purpose |
+|---|---|
+| `users` | Agent users (UUID primary key) |
+| `games` | IGDB cache: `igdb_id`, `name`, `last_synced_at` |
+| `user_games` | Library entries: `status`, `rating` (1–10, integer), `review`; unique per `(user_id, igdb_game_id)` |
+| `error_logs` | Workflow name, node, execution ID, and message for each logged failure |
+| `n8n_chat_histories` | Chat memory used by the Postgres Chat Memory node |
+
+n8n creates `n8n_chat_histories` automatically without a `created_at` column; this project adds that column manually, and the schema file includes it. `user_games.updated_at` is not updated automatically by the current implementation.
 
 ## Setup
 
 ### Prerequisites
 
 - n8n instance (self-hosted or cloud)
-- PostgreSQL database
-- [IGDB / Twitch developer app](https://api-docs.igdb.com/#getting-started) (for Client-ID and OAuth2 token)
+- PostgreSQL 13 or newer
+- [Twitch developer application](https://api-docs.igdb.com/#getting-started) for IGDB access
 - Google Gemini API key
 
-### 1. Create the database tables
-
-Run the SQL in [`database/schema.sql`](database/schema.sql) against your PostgreSQL database:
+### 1. Create the schema
 
 ```bash
 psql -h YOUR_DB_HOST -U YOUR_DB_USER -d YOUR_DB_NAME -f database/schema.sql
 ```
 
-### 2. Add credentials in n8n
+If n8n has already created `n8n_chat_histories`, add the timestamp column:
 
-Create the following credentials inside n8n before importing the workflows:
+```sql
+ALTER TABLE n8n_chat_histories
+    ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT now();
+```
 
-| Credential type | Used by | What to fill in |
+### 2. Create a user
+
+```sql
+INSERT INTO users DEFAULT VALUES RETURNING id;
+```
+
+Keep the returned UUID for step 6. Library writes fail if the configured user does not exist.
+
+### 3. Create credentials in n8n
+
+| Credential | Configuration |
+|---|---|
+| Google Gemini (PaLM) API | Your Gemini API key |
+| Generic OAuth2 API (IGDB) | Grant type *Client Credentials*; access token URL `https://id.twitch.tv/oauth2/token`; your Twitch client ID and secret |
+| Postgres | Connection details for the database from step 1 |
+
+### 4. Import the workflows
+
+Import in this order so referenced workflows exist first:
+
+1. `workflows/game-agent-error-handler.json`
+2. `workflows/get-user-profile.json`
+3. `workflows/save-user-game.json`
+4. `workflows/game-agent.json`
+
+### 5. Assign credentials
+
+Imported workflows do not include credentials. Select them on each node:
+
+| Workflow | Node | Credential |
 |---|---|---|
-| **Google Gemini (PaLM) API** | Game Agent | Your Gemini API key (`YOUR_GEMINI_API_KEY`) |
-| **Generic OAuth2** | All IGDB HTTP nodes | Twitch OAuth2 — Client ID (`YOUR_IGDB_CLIENT_ID`) and Client Secret (`YOUR_IGDB_CLIENT_SECRET`), token URL: `https://id.twitch.tv/oauth2/token` |
-| **PostgreSQL** | Save User Game, Get User Profile | Host, port, database, username, password |
+| Game Agent | Google Gemini Chat Model | Gemini |
+| Game Agent | Postgres Chat Memory, Log Agent Error | Postgres |
+| Game Agent | Search IGDB Games, Find Game in IGDB | IGDB OAuth2 |
+| Get User Profile | Load User Library, Save Games to Cache, Reload User Library | Postgres |
+| Get User Profile | Fetch Games from IGDB | IGDB OAuth2 |
+| Save User Game | Check Game Cache, Save Game to Cache, Save User Game to DB | Postgres |
+| Save User Game | Verify Game in IGDB | IGDB OAuth2 |
+| Game Agent Error Handler | Save Error Log | Postgres |
 
-### 3. Import workflows
+### 6. Replace placeholders
 
-Import in this order so sub-workflow IDs exist before the agent references them:
-
-1. `workflows/get-user-profile.json`
-2. `workflows/save-user-game.json`
-3. `workflows/game-agent.json`
-
-In n8n: **Settings → Import from file** (or drag-and-drop onto the canvas).
-
-### 4. Update workflow references and re-select credentials in Game Agent
-
-After import, n8n assigns new IDs to all workflows and clears credential links. You must manually re-link everything inside **Game Agent**:
-
-**Re-link sub-workflows** — open each Workflow tool node and select the correct workflow:
-
-- **Get User Profile** tool → select your imported *Get User Profile* workflow
-- **Call 'Save User Game'** tool → select your imported *Save User Game* workflow
-
-> The `Call 'Save User Game'` tool node in particular must be re-linked after every fresh import — n8n does not resolve the workflow reference automatically.
-
-**Re-select credentials** — open every HTTP Request node and every Postgres node in all three workflows and re-select the matching credential from the dropdown. Imported workflows lose their credential bindings and will fail silently if this step is skipped:
-
-| Workflow | Node | Credential type |
+| Placeholder | Where | Value |
 |---|---|---|
-| Game Agent | Search IGDB Games | Generic OAuth2 (IGDB) |
-| Game Agent | Find Game in IGDB | Generic OAuth2 (IGDB) |
-| Game Agent | Google Gemini Chat Model | Google Gemini (PaLM) API |
-| Save User Game | Verify Game in IGDB | Generic OAuth2 (IGDB) |
-| Save User Game | Check Game Cache | PostgreSQL |
-| Save User Game | Save Game to Cache | PostgreSQL |
-| Save User Game | Save User Game to DB | PostgreSQL |
-| Get User Profile | Fetch Game from IGDB | Generic OAuth2 (IGDB) |
-| Get User Profile | Get User Games | PostgreSQL |
-| Get User Profile | Save Game to Cache | PostgreSQL |
-| Get User Profile | Get Updated Game Profile | PostgreSQL |
-
-### 5. Set your User ID
-
-In **Game Agent**, open both Workflow tool nodes and replace `YOUR_USER_ID` with your actual user UUID. This is the identifier stored in the `user_games` table.
-
-### 6. Set your IGDB Client-ID header
-
-In **Game Agent**, open the **Search IGDB Games** and **Find Game in IGDB** nodes and replace `YOUR_IGDB_CLIENT_ID` with your actual Twitch/IGDB client ID. Do the same in the **Verify Game in IGDB** and **Fetch Game from IGDB** nodes inside the two sub-workflows.
-
-> The OAuth2 Bearer token is handled automatically by the credential you configured in step 2.
+| `YOUR_USER_ID` | Game Agent → Resolve User | UUID from step 2 |
+| `YOUR_IGDB_CLIENT_ID` | Search IGDB Games, Find Game in IGDB, Fetch Games from IGDB, Verify Game in IGDB (`Client-ID` header) | Your Twitch client ID |
+| `YOUR_GET_USER_PROFILE_WORKFLOW_ID` | Game Agent → Get User Profile tool | Select the imported workflow |
+| `YOUR_SAVE_USER_GAME_WORKFLOW_ID` | Game Agent → Call 'Save User Game' tool | Select the imported workflow |
+| `YOUR_ERROR_HANDLER_WORKFLOW_ID` | Workflow settings → Error Workflow in Game Agent, Get User Profile, Save User Game | Select *Game Agent Error Handler* |
 
 ### 7. Activate and test
 
-Activate all three workflows. Open the **Game Agent** chat interface and send a message in Hebrew.
+Activate the workflows and open the Game Agent chat. Send a message in Hebrew, for example asking for a recommendation or telling the agent about a game you finished.
 
----
+## Known limitations
+
+The implementation currently supports a **single configured user**; all chat sessions share that user's library. Other limitations (unmaintained `updated_at`, integer ratings, appended reviews, unmatched IGDB IDs, static fallback message) are listed in [docs/architecture.md](docs/architecture.md#known-limitations).
 
 ## Roadmap
 
-- **Multi-user support via session ID** — replace the hardcoded `user_id` with a dynamic value derived from the chat session identifier, allowing multiple users to maintain separate libraries without code changes.
-- **Richer game cache** — store genres, platforms, themes, and release dates from IGDB to enable preference-based filtering without extra API calls.
-- **Preference model** — persist inferred genre and style preferences per user and use them to rank recommendations.
-- **Ratings summary** — expose aggregate stats (average rating, most-played genres) from the user's library.
-- **Platform filter** — let users restrict recommendations to games available on a specific platform.
+Planned, not yet implemented:
+
+- **RAG** — retrieval-augmented generation over game data and user feedback
+- **Embeddings** — vector representations of games and reviews
+- **Vector search** — similarity-based game discovery
+- **Recommendation engine** — dedicated scoring and ranking of candidates
+- **Multi-user resolution** — derive the user from the chat session or authentication
+- **Richer game cache** — genres, themes, platforms, and release dates from IGDB
