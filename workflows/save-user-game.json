@@ -5,17 +5,31 @@
       "parameters": {
         "workflowInputs": {
           "values": [
-            { "name": "user_id" },
-            { "name": "igdb_game_id" },
-            { "name": "status" },
-            { "name": "rating" },
-            { "name": "review" }
+            {
+              "name": "user_id"
+            },
+            {
+              "name": "igdb_game_id"
+            },
+            {
+              "name": "status"
+            },
+            {
+              "name": "rating"
+            },
+            {
+              "name": "review"
+            }
           ]
         }
       },
       "type": "n8n-nodes-base.executeWorkflowTrigger",
       "typeVersion": 1.3,
-      "position": [-608, 32],
+      "position": [
+        -608,
+        32
+      ],
+      "id": "c254f7d5-b4bd-4eec-88e3-1bba827a0d7e",
       "name": "When Executed by Another Workflow"
     },
     {
@@ -28,7 +42,11 @@
       },
       "type": "n8n-nodes-base.postgres",
       "typeVersion": 2.8,
-      "position": [-448, 32],
+      "position": [
+        -448,
+        32
+      ],
+      "id": "45ecd1de-3ad3-4d2a-8fa7-cf1b595310b5",
       "name": "Check Game Cache"
     },
     {
@@ -58,7 +76,11 @@
       },
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.4,
-      "position": [-272, 32],
+      "position": [
+        -272,
+        32
+      ],
+      "id": "b2b9d95f-508a-44e7-a5cf-ced627df03fa",
       "name": "Is Game Cached?"
     },
     {
@@ -84,7 +106,11 @@
       },
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5,
-      "position": [-160, 224],
+      "position": [
+        -160,
+        224
+      ],
+      "id": "e2437f4c-e8aa-4886-81c2-deddf0ec4aab",
       "name": "Verify Game in IGDB"
     },
     {
@@ -97,7 +123,11 @@
       },
       "type": "n8n-nodes-base.postgres",
       "typeVersion": 2.8,
-      "position": [96, 224],
+      "position": [
+        96,
+        224
+      ],
+      "id": "5fca2312-b371-4616-9b6c-63def6e259fb",
       "name": "Save Game to Cache"
     },
     {
@@ -110,7 +140,11 @@
       },
       "type": "n8n-nodes-base.postgres",
       "typeVersion": 2.8,
-      "position": [208, 16],
+      "position": [
+        208,
+        16
+      ],
+      "id": "c5cce2fe-d66e-44b6-aa06-353e0eaaf9a9",
       "name": "Save User Game to DB"
     }
   ],
@@ -181,7 +215,8 @@
   "settings": {
     "executionOrder": "v1",
     "binaryMode": "separate",
-    "availableInMCP": true
+    "errorWorkflow": "YOUR_ERROR_HANDLER_WORKFLOW_ID",
+    "callerPolicy": "workflowsFromSameOwner"
   },
   "meta": {
     "templateCredsSetupCompleted": true

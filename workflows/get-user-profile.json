@@ -5,27 +5,37 @@
       "parameters": {
         "workflowInputs": {
           "values": [
-            { "name": "user_id" }
+            {
+              "name": "user_id"
+            }
           ]
         }
       },
       "type": "n8n-nodes-base.executeWorkflowTrigger",
       "typeVersion": 1.3,
-      "position": [0, 0],
+      "position": [
+        -80,
+        -32
+      ],
+      "id": "874b2654-86bb-45f4-9584-4963cdee0741",
       "name": "When Executed by Another Workflow"
     },
     {
       "parameters": {
         "operation": "executeQuery",
-        "query": "SELECT\n    ug.igdb_game_id,\n    ug.status,\n    ug.rating,\n    ug.review,\n    g.name AS game_name,\n    CASE\n        WHEN g.igdb_id IS NULL THEN 'missing'\n        WHEN g.last_synced_at <\n             NOW() - INTERVAL '30 days' THEN 'stale'\n        ELSE 'fresh'\n    END AS cache_status\nFROM user_games AS ug\nLEFT JOIN games AS g\n    ON ug.igdb_game_id = g.igdb_id\nWHERE ug.user_id = $1::uuid;",
+        "query": "SELECT\n    $1::uuid AS user_id,\n\n    EXISTS (\n        SELECT 1\n        FROM users\n        WHERE id = $1::uuid\n    ) AS user_exists,\n\n    COUNT(ug.igdb_game_id)::integer AS game_count,\n\n    COALESCE(\n        JSONB_AGG(\n            JSONB_BUILD_OBJECT(\n                'igdb_game_id', ug.igdb_game_id,\n                'status', ug.status,\n                'rating', ug.rating,\n                'review', ug.review,\n                'game_name', g.name,\n                'cache_status',\n                CASE\n                    WHEN g.igdb_id IS NULL THEN 'missing'\n                    WHEN g.last_synced_at <\n                        NOW() - INTERVAL '30 days'\n                    THEN 'stale'\n                    ELSE 'fresh'\n                END\n            )\n        ),\n        '[]'::jsonb\n    ) AS games\n\nFROM user_games AS ug\nLEFT JOIN games AS g\n    ON ug.igdb_game_id = g.igdb_id\nWHERE ug.user_id = $1::uuid;",
         "options": {
           "queryReplacement": "={{ $json.user_id }}"
         }
       },
       "type": "n8n-nodes-base.postgres",
       "typeVersion": 2.8,
-      "position": [224, 0],
-      "name": "Get User Games"
+      "position": [
+        144,
+        -32
+      ],
+      "id": "2a4c12bf-40c9-4b31-920d-356c4b07c469",
+      "name": "Load User Library"
     },
     {
       "parameters": {
@@ -38,13 +48,12 @@
           },
           "conditions": [
             {
-              "id": "2da59f5e-7e00-4dfc-9264-aaec4fc2c531",
-              "leftValue": "={{ $json.cache_status }}",
-              "rightValue": "fresh",
+              "id": "0e9a3c08-1058-4801-8c30-272d7d87139a",
+              "leftValue": "={{ $json.game_count }}",
+              "rightValue": 0,
               "operator": {
-                "type": "string",
-                "operation": "equals",
-                "name": "filter.operator.equals"
+                "type": "number",
+                "operation": "gt"
               }
             }
           ],
@@ -54,51 +63,82 @@
       },
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.4,
-      "position": [448, 0],
-      "name": "Is Cache Fresh ?"
+      "position": [
+        368,
+        -32
+      ],
+      "id": "6342ea66-288e-4b1b-8695-4d81864ec9e0",
+      "name": "Has Games?"
     },
     {
       "parameters": {
         "assignments": {
           "assignments": [
             {
-              "id": "c809083e-fc36-4d01-9709-67c66ee3bf66",
-              "name": "igdb_game_id",
-              "value": "={{ $json.igdb_game_id }}",
-              "type": "string"
-            },
-            {
-              "id": "37d7feea-6d70-489b-adb4-bddfdbba96ac",
-              "name": "game_name",
-              "value": "={{ $json.game_name }}",
-              "type": "string"
-            },
-            {
-              "id": "020925bc-4820-4e2c-9ea9-b6a730aeb0f9",
-              "name": "status",
-              "value": "={{ $json.status }}",
-              "type": "string"
-            },
-            {
-              "id": "7a09e493-9eb8-4333-8cdd-faf1693767fc",
-              "name": "rating",
-              "value": "={{ $json.rating }}",
-              "type": "number"
-            },
-            {
-              "id": "218e3a25-c10f-44b9-a7b9-2815f7eab4bb",
-              "name": "review",
-              "value": "={{ $json.review }}",
-              "type": "string"
+              "id": "16759780-903b-49d3-95c6-ad99e88585da",
+              "name": "games_to_refresh",
+              "value": "={{ $json.games.filter(game => game.cache_status !== 'fresh') }}",
+              "type": "array"
             }
           ]
         },
+        "includeOtherFields": true,
         "options": {}
       },
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.5,
-      "position": [672, -32],
-      "name": "Edit Fields"
+      "position": [
+        464,
+        -320
+      ],
+      "id": "53a64da5-1049-4cda-a5f0-10c8b16e62ed",
+      "name": "Find Games to Refresh"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "33bc6649-789e-425d-b02d-bcc540a322d9",
+              "leftValue": "={{ $json.games_to_refresh.length }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        656,
+        -320
+      ],
+      "id": "e61c05b7-a618-4246-889a-adcf6a37427b",
+      "name": "Needs Refresh?"
+    },
+    {
+      "parameters": {
+        "jsCode": "const games = $input.first().json.games_to_refresh;\nconst batchSize = 500;\nconst batches = [];\n\nfor (let i = 0; i < games.length; i += batchSize) {\n    batches.push({\n        json: {\n            games_to_refresh: games.slice(i, i + batchSize)\n        }\n    });\n}\n\nreturn batches;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        896,
+        -336
+      ],
+      "id": "bde7cde5-8b92-4fda-8b7c-5266358651ae",
+      "name": "Create Refresh Batches"
     },
     {
       "parameters": {
@@ -118,39 +158,121 @@
         "sendBody": true,
         "contentType": "raw",
         "rawContentType": "text/plain",
-        "body": "={{ 'fields id, name; where id = ' + $json.igdb_game_id + '; limit 1;' }}",
-        "options": {}
+        "body": "=fields id, name;\nwhere id = ({{ $json.games_to_refresh.map(game => game.igdb_game_id).join(',') }});\nlimit 500;",
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 350
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          }
+        }
       },
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5,
-      "position": [560, 224],
-      "name": "Fetch Game from IGDB"
+      "position": [
+        1120,
+        -336
+      ],
+      "id": "7452e2ea-b470-48ab-a51b-f54eff5f9994",
+      "name": "Fetch Games from IGDB",
+      "alwaysOutputData": false
+    },
+    {
+      "parameters": {
+        "jsCode": "const games = $input.all().flatMap(item => {\n    if (!Array.isArray(item.json.body)) {\n        throw new Error('Invalid IGDB response');\n    }\n\n    return item.json.body;\n});\n\nreturn [{\n    json: {\n        body: games\n    }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1344,
+        -336
+      ],
+      "id": "0f6da550-f0b4-4ab7-ba24-6fde659fd596",
+      "name": "Aggregate Responses"
     },
     {
       "parameters": {
         "operation": "executeQuery",
-        "query": "INSERT INTO games (igdb_id, name, last_synced_at)\nVALUES ($1::bigint, $2::text, NOW())\nON CONFLICT (igdb_id)\nDO UPDATE SET\n    name = EXCLUDED.name,\n    last_synced_at = NOW()\nRETURNING igdb_id, name, last_synced_at;",
+        "query": "WITH updated_games AS (\n    INSERT INTO games (igdb_id, name, last_synced_at)\n    SELECT id, name, NOW()\n    FROM jsonb_to_recordset($1::jsonb)\n        AS game(id bigint, name text)\n\n    ON CONFLICT (igdb_id)\n    DO UPDATE SET\n        name = EXCLUDED.name,\n        last_synced_at = NOW()\n\n    RETURNING igdb_id\n)\nSELECT COUNT(*)::integer AS refreshed_count\nFROM updated_games;",
         "options": {
-          "queryReplacement": "={{ [$json.id, $json.name] }}"
+          "queryBatching": "single",
+          "queryReplacement": "={{ [JSON.stringify($json.body)] }}"
         }
       },
       "type": "n8n-nodes-base.postgres",
       "typeVersion": 2.8,
-      "position": [784, 224],
-      "name": "Save Game to Cache"
+      "position": [
+        1568,
+        -336
+      ],
+      "id": "3d48dd94-424c-43a1-9c61-b69a970be64e",
+      "name": "Save Games to Cache",
+      "executeOnce": false
     },
     {
       "parameters": {
         "operation": "executeQuery",
-        "query": "SELECT\n    ug.igdb_game_id,\n    g.name AS game_name,\n    ug.status,\n    ug.rating,\n    ug.review\nFROM user_games AS ug\nJOIN games AS g\n    ON ug.igdb_game_id = g.igdb_id\nWHERE ug.igdb_game_id = $1::bigint\n  AND ug.user_id = $2::uuid;",
+        "query": "SELECT\n    $1::uuid AS user_id,\n\n    EXISTS (\n        SELECT 1\n        FROM users\n        WHERE id = $1::uuid\n    ) AS user_exists,\n\n    COUNT(ug.igdb_game_id)::integer AS game_count,\n\n    COALESCE(\n        JSONB_AGG(\n            JSONB_BUILD_OBJECT(\n                'igdb_game_id', ug.igdb_game_id,\n                'status', ug.status,\n                'rating', ug.rating,\n                'review', ug.review,\n                'game_name', g.name,\n                'cache_status',\n                CASE\n                    WHEN g.igdb_id IS NULL THEN 'missing'\n                    WHEN g.last_synced_at <\n                        NOW() - INTERVAL '30 days'\n                    THEN 'stale'\n                    ELSE 'fresh'\n                END\n            )\n        ),\n        '[]'::jsonb\n    ) AS games\n\nFROM user_games AS ug\nLEFT JOIN games AS g\n    ON ug.igdb_game_id = g.igdb_id\nWHERE ug.user_id = $1::uuid;",
         "options": {
-          "queryReplacement": "={{ [$json.igdb_id, $('When Executed by Another Workflow').first().json.user_id] }}"
+          "queryReplacement": "={{ $('Load User Library').first().json.user_id }}"
         }
       },
       "type": "n8n-nodes-base.postgres",
       "typeVersion": 2.8,
-      "position": [1008, 224],
-      "name": "Get Updated Game Profile"
+      "position": [
+        1760,
+        -336
+      ],
+      "id": "d81fc217-5e0c-49a2-ba76-85698051bca5",
+      "name": "Reload User Library"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "5fa32f39-00e8-47e2-a939-af843d357de4",
+              "name": "user_id",
+              "value": "={{ $json.user_id }}",
+              "type": "string"
+            },
+            {
+              "id": "b25db300-69fb-409b-a400-224f92677651",
+              "name": "user_exists",
+              "value": "={{ $json.user_exists }}",
+              "type": "boolean"
+            },
+            {
+              "id": "dae03001-1935-474b-aa17-22fd9bdd37b3",
+              "name": "game_count",
+              "value": "={{ $json.game_count }}",
+              "type": "number"
+            },
+            {
+              "id": "f1237c8a-4e5b-48d6-ae87-162ad71f02c7",
+              "name": "games",
+              "value": "={{ $json.games }}",
+              "type": "array"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        608,
+        -16
+      ],
+      "id": "e3d55429-561f-4e31-bc97-e06377e6b2b1",
+      "name": "Return Profile"
     }
   ],
   "connections": {
@@ -158,58 +280,120 @@
       "main": [
         [
           {
-            "node": "Get User Games",
+            "node": "Load User Library",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Get User Games": {
+    "Load User Library": {
       "main": [
         [
           {
-            "node": "Is Cache Fresh ?",
+            "node": "Has Games?",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Is Cache Fresh ?": {
+    "Has Games?": {
       "main": [
         [
           {
-            "node": "Edit Fields",
+            "node": "Find Games to Refresh",
             "type": "main",
             "index": 0
           }
         ],
         [
           {
-            "node": "Fetch Game from IGDB",
+            "node": "Return Profile",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Fetch Game from IGDB": {
+    "Find Games to Refresh": {
       "main": [
         [
           {
-            "node": "Save Game to Cache",
+            "node": "Needs Refresh?",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Save Game to Cache": {
+    "Needs Refresh?": {
       "main": [
         [
           {
-            "node": "Get Updated Game Profile",
+            "node": "Create Refresh Batches",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Profile",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Refresh Batches": {
+      "main": [
+        [
+          {
+            "node": "Fetch Games from IGDB",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Games from IGDB": {
+      "main": [
+        [
+          {
+            "node": "Aggregate Responses",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aggregate Responses": {
+      "main": [
+        [
+          {
+            "node": "Save Games to Cache",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Games to Cache": {
+      "main": [
+        [
+          {
+            "node": "Reload User Library",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reload User Library": {
+      "main": [
+        [
+          {
+            "node": "Return Profile",
             "type": "main",
             "index": 0
           }
@@ -220,7 +404,8 @@
   "settings": {
     "executionOrder": "v1",
     "binaryMode": "separate",
-    "availableInMCP": true
+    "errorWorkflow": "YOUR_ERROR_HANDLER_WORKFLOW_ID",
+    "callerPolicy": "workflowsFromSameOwner"
   },
   "meta": {
     "templateCredsSetupCompleted": true

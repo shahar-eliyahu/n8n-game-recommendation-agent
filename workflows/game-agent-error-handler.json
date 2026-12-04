@@ -1,0 +1,105 @@
+{
+  "name": "Game Agent Error Handler",
+  "nodes": [
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "ea38885e-2b2a-4864-86b4-5e89c6c93eba",
+      "name": "Error Trigger"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "01af92a5-3ad0-40cf-a519-8813e06aed14",
+              "name": "workflow_name",
+              "value": "={{ $json.workflow.name }}",
+              "type": "string"
+            },
+            {
+              "id": "a735bcba-5484-49f1-b7a8-b1f724e34994",
+              "name": "node_name",
+              "value": "={{ $json.execution?.lastNodeExecuted ?? 'Unknown' }}",
+              "type": "string"
+            },
+            {
+              "id": "fcefc89b-deae-4d7e-97b9-42ba1aefbb8d",
+              "name": "execution_id",
+              "value": "={{ $json.execution?.id?.toString() ?? null }}",
+              "type": "string"
+            },
+            {
+              "id": "141b6242-9d59-4527-bb2b-7fdef5dd2c39",
+              "name": "error_message",
+              "value": "={{ $json.execution?.error?.message ?? $json.trigger?.error?.message ?? 'Unknown error' }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        224,
+        0
+      ],
+      "id": "c471b9ab-91ad-4237-913b-1468d9a341b5",
+      "name": "Format Error"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO error_logs (\n    workflow_name,\n    node_name,\n    execution_id,\n    error_message\n)\nVALUES ($1, $2, $3, $4)\nRETURNING *;",
+        "options": {
+          "queryReplacement": "={{ [     $json.workflow_name,     $json.node_name,     $json.execution_id,     $json.error_message ] }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.8,
+      "position": [
+        448,
+        0
+      ],
+      "id": "688433dc-3e38-42a0-b0c2-646325e919fd",
+      "name": "Save Error Log"
+    }
+  ],
+  "connections": {
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Format Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Error": {
+      "main": [
+        [
+          {
+            "node": "Save Error Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": true
+  }
+}
